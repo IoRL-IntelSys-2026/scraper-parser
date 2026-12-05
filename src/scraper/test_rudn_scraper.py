@@ -21,10 +21,20 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Final
+from unittest.mock import MagicMock
 
-from database.instr_db import Mnemonic
+import pytest
+
+from database.instr_db import (
+    DocumentKind,
+    Instruction,
+    Mnemonic,
+    TargetPage,
+    Topic,
+)
 from scraper.rudn_scraper import (
     BrowserType,
+    compare_attrs,
     create_browser_instance,
     path_chooser,
     process_page,
@@ -134,3 +144,116 @@ def test_download_one_page() -> None:
         assert any(
             file.is_file() and file.stat().st_size > 0 for file in files
         ), "Скачанные файлы пустые."
+
+
+def _make_elem(
+    attrs: dict[str, str], outer_html: str = "<div>ok</div>"
+) -> MagicMock:
+    """
+    Создаёт мок веб-элемента Selenium с заданными атрибутами.
+
+    Returns
+    -------
+    unittest.mock.MagicMock
+        Настроенный мок элемента.
+    """
+    elem: Final = MagicMock()
+    elem.get_attribute.side_effect = lambda name: (
+        outer_html if name == "outerHTML" else attrs.get(name)
+    )
+    return elem
+
+
+def test_compare_attrs_ignores_branch_tgt() -> None:
+    """Тест: compare_attrs игнорирует управляющий атрибут branch-tgt."""
+    assert compare_attrs(
+        {"tag": "div", "id": "ok", "branch-tgt": 3}, _make_elem({"id": "ok"})
+    )
+
+
+def test_if_matches_element_exists_proceeds(tmp_path: Path) -> None:
+    """Тест: при наличии элемента IF_MATCHES переходит к следующему шагу."""
+    driver: Final = MagicMock()
+    driver.find_elements.return_value = [
+        _make_elem({"id": "flag"}, "<div>yes</div>")
+    ]
+    db: Final = MagicMock()
+    db.get_doc_instrs.return_value = [
+        Instruction(
+            1,
+            Mnemonic.IF_MATCHES,
+            {"tag": "div", "id": "flag", "branch-tgt": 3},
+        ),
+        Instruction(2, Mnemonic.EXTRACT_SUBTREE, {"tag": "div", "id": "flag"}),
+        Instruction(
+            3,
+            Mnemonic.IF_MATCHES,
+            {"tag": "div", "id": "miss", "branch-tgt": 3},
+        ),
+    ]
+    page: Final = TargetPage(
+        1, "https://example.com", DocumentKind.HTML, Topic.ADMISSIONS
+    )
+    with pytest.raises(RuntimeError, match="Превышен лимит шагов"):
+        process_page(driver, db, page, tmp_path, 1024)
+    assert (tmp_path / "page_1 .html").read_text(
+        encoding="utf-8"
+    ) == "<div>yes</div>"
+
+
+def test_if_matches_element_absent_jumps(tmp_path: Path) -> None:
+    """Тест: при отсутствии элемента IF_MATCHES прыгает на branch-tgt."""
+    driver: Final = MagicMock()
+    driver.find_elements.side_effect = [
+        [],
+        [_make_elem({"id": "fb"}, "<p>jumped</p>")],
+    ]
+    db: Final = MagicMock()
+    db.get_doc_instrs.return_value = [
+        Instruction(
+            1, Mnemonic.IF_MATCHES, {"tag": "div", "id": "no", "branch-tgt": 3}
+        ),
+        Instruction(2, Mnemonic.EXTRACT_SUBTREE, {"tag": "div", "id": "skip"}),
+        Instruction(3, Mnemonic.EXTRACT_SUBTREE, {"tag": "p", "id": "fb"}),
+    ]
+    page: Final = TargetPage(
+        2, "https://example.com", DocumentKind.HTML, Topic.ADMISSIONS
+    )
+    process_page(driver, db, page, tmp_path, 1024)
+    assert (tmp_path / "page_2 .html").read_text(
+        encoding="utf-8"
+    ) == "<p>jumped</p>"
+
+
+def test_if_matches_invalid_or_missing_branch_tgt(tmp_path: Path) -> None:
+    """Тест: проверяет ValueError при отсутствии или неверном branch-tgt."""
+    driver: Final = MagicMock()
+    db: Final = MagicMock()
+    page: Final = TargetPage(
+        3, "https://example.com", DocumentKind.HTML, Topic.ADMISSIONS
+    )
+    db.get_doc_instrs.return_value = [
+        Instruction(1, Mnemonic.IF_MATCHES, {"tag": "div"})
+    ]
+    with pytest.raises(ValueError, match="branch-tgt"):
+        process_page(driver, db, page, tmp_path, 1024)
+    db.get_doc_instrs.return_value = [
+        Instruction(1, Mnemonic.IF_MATCHES, {"tag": "div", "branch-tgt": 99})
+    ]
+    with pytest.raises(ValueError, match="99"):
+        process_page(driver, db, page, tmp_path, 1024)
+
+
+def test_if_matches_infinite_loop_guard(tmp_path: Path) -> None:
+    """Тест: защита от бесконечного цикла при переходе IF_MATCHES на себя."""
+    driver: Final = MagicMock()
+    driver.find_elements.return_value = []
+    db: Final = MagicMock()
+    db.get_doc_instrs.return_value = [
+        Instruction(1, Mnemonic.IF_MATCHES, {"tag": "div", "branch-tgt": 1})
+    ]
+    page: Final = TargetPage(
+        4, "https://example.com", DocumentKind.HTML, Topic.ADMISSIONS
+    )
+    with pytest.raises(RuntimeError, match="Превышен лимит шагов"):
+        process_page(driver, db, page, tmp_path, 1024)

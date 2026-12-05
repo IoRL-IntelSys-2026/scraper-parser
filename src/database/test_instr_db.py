@@ -16,8 +16,11 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import sqlite3
 import tempfile
 from typing import Final
+
+import pytest
 
 from database.instr_db import *
 
@@ -88,3 +91,47 @@ def test_get_doc_instrs() -> None:
         ]
         assert idb.get_doc_instrs(4) == inst4
         assert idb.get_doc_instrs(14) == inst14
+
+
+def test_get_doc_instrs_branch_tgt() -> None:
+    """Тест: проверяет разбор целочисленного атрибута branch-tgt."""
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        idb: Final = InstructionDatabase.bootstrap(tmp.name)
+        with sqlite3.connect(tmp.name) as conn:
+            conn.execute(
+                "insert into doc_inst (doc, step, inst) values (?, ?, ?)",
+                (6, 2, Mnemonic.IF_MATCHES.value),
+            )
+            conn.execute(
+                "insert into inst_attr (doc, step, kind, val) values (?, ?, ?, ?)",
+                (6, 2, "tag", "div"),
+            )
+            conn.execute(
+                "insert into inst_attr (doc, step, kind, val) values (?, ?, ?, ?)",
+                (6, 2, "branch-tgt", "1"),
+            )
+            conn.commit()
+        instrs: Final = idb.get_doc_instrs(6)
+        assert instrs[-1] == Instruction(
+            step=2,
+            inst=Mnemonic.IF_MATCHES,
+            attrs={"tag": "div", "branch-tgt": 1},
+        )
+
+
+def test_get_doc_instrs_invalid_branch_tgt() -> None:
+    """Тест: проверяет ошибку при нечисловом branch-tgt."""
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        idb: Final = InstructionDatabase.bootstrap(tmp.name)
+        with sqlite3.connect(tmp.name) as conn:
+            conn.execute(
+                "insert into doc_inst (doc, step, inst) values (?, ?, ?)",
+                (6, 2, Mnemonic.IF_MATCHES.value),
+            )
+            conn.execute(
+                "insert into inst_attr (doc, step, kind, val) values (?, ?, ?, ?)",
+                (6, 2, "branch-tgt", "bad"),
+            )
+            conn.commit()
+        with pytest.raises(ValueError, match="bad"):
+            idb.get_doc_instrs(6)
