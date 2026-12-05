@@ -87,6 +87,7 @@ InstAttribute = TypedDict(
         "class": ReadOnly[frozenset[str]],
         "text": ReadOnly[str],
         "data-editor": ReadOnly[str],
+        "branch-tgt": ReadOnly[int],
     },
     total=False,
 )
@@ -338,6 +339,8 @@ class InstructionDatabase:
                             {
                                 k: frozenset(attrs[k].split())
                                 if k == "class"
+                                else int(attrs[k])
+                                if k == "branch-tgt"
                                 else attrs[k]
                                 for k in self.ATTR_NAMES
                                 if k in attrs
@@ -363,6 +366,8 @@ class InstructionDatabase:
                     {
                         k: frozenset(attrs[k].split())
                         if k == "class"
+                        else int(attrs[k])
+                        if k == "branch-tgt"
                         else attrs[k]
                         for k in self.ATTR_NAMES
                         if k in attrs
