@@ -303,7 +303,7 @@ def compare_attrs(attrs: InstAttribute, elem: WebElement) -> bool:
         if name == "class"
         else elem.get_attribute(name) == value
         for name, value in attrs.items()
-        if name != "tag"
+        if name not in {"tag", "branch-tgt"}
     )
 
 
@@ -344,6 +344,14 @@ def process_page(  # ruff: ignore[complex-structure]
     chunksz : int
         Размер буфера чтения файла при скачивании, в байтах.
 
+    Raises
+    ------
+    ValueError
+        Если в инструкции ``Mnemonic.IF_MATCHES`` отсутствует атрибут
+        ``branch-tgt`` или указанный шаг перехода не существует.
+    RuntimeError
+        Если превышен максимальный лимит выполненных шагов на странице.
+
     Notes
     -----
     Скачивание файлов выполняется потоково через ``urlopen`` с
@@ -368,13 +376,63 @@ def process_page(  # ruff: ignore[complex-structure]
 
     if not instructions:
         logger.warning("Нет инструкций - совершён пропуск: %s", page.link)
+        return
 
-    for instruction in instructions:
+    step_to_index: Final = {
+        instr.step: idx for idx, instr in enumerate(instructions)
+    }
+    n_instrs: Final = len(instructions)
+    max_steps: Final = n_instrs * 10
+    pc = 0
+    executed_steps = 0
+
+    while pc < n_instrs:
+        if executed_steps >= max_steps:
+            msg = f"Превышен лимит шагов ({max_steps}) для {page.link}"
+            raise RuntimeError(msg)
+        executed_steps += 1
+
+        instruction = instructions[pc]
         attrs = instruction.attrs
         action = instruction.inst
 
+        if action is Mnemonic.IF_MATCHES:
+            if "branch-tgt" not in attrs:
+                msg = (
+                    f"Инструкция IF_MATCHES на шаге {instruction.step} "
+                    "не содержит атрибут 'branch-tgt'"
+                )
+                raise ValueError(msg)
+            target_step = attrs["branch-tgt"]
+            if target_step not in step_to_index:
+                msg = (
+                    f"Некорректный шаг перехода branch-tgt={target_step} "
+                    f"на шаге {instruction.step}"
+                )
+                raise ValueError(msg)
+
+            tag = attrs.get("tag", "*")
+            matched = False
+            for attempt in range(2):
+                try:
+                    candidates = driver.find_elements(By.TAG_NAME, tag)
+                    matched = any(
+                        compare_attrs(attrs, element) for element in candidates
+                    )
+                    break
+                except StaleElementReferenceException as e:
+                    logger.warning(
+                        "Поймано исключение: %s, попытка #%s", e, attempt
+                    )
+
+            if matched:
+                pc += 1
+            else:
+                pc = step_to_index[target_step]
+            continue
+
         # уточнение если инструкция - это скачивание
-        if action is Mnemonic.DOWNLOAD_TARGET:
+        elif action is Mnemonic.DOWNLOAD_TARGET:
             # найти указанный элемент
             tag = attrs["tag"] or "a"
             targets = [
@@ -453,3 +511,5 @@ def process_page(  # ruff: ignore[complex-structure]
                 logger.error(
                     "Не найден подходящий HTML элемент в %s", page.link
                 )
+
+        pc += 1
