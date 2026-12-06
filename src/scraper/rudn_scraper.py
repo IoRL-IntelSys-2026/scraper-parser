@@ -376,15 +376,17 @@ def process_page(  # ruff: ignore[complex-structure]
 
     if not instructions:
         logger.warning("Нет инструкций - совершён пропуск: %s", page.link)
+        return
 
-    step_to_index: Final[dict[int, int]] = {
+    step_to_index: Final = {
         instr.step: idx for idx, instr in enumerate(instructions)
     }
-    max_steps: Final[int] = max(len(instructions) * 10, 1)
+    n_instrs: Final = len(instructions)
+    max_steps: Final = n_instrs * 10
     pc = 0
     executed_steps = 0
 
-    while pc < len(instructions):
+    while pc < n_instrs:
         if executed_steps >= max_steps:
             msg = f"Превышен лимит шагов ({max_steps}) для {page.link}"
             raise RuntimeError(msg)
@@ -423,14 +425,11 @@ def process_page(  # ruff: ignore[complex-structure]
                         "Поймано исключение: %s, попытка #%s", e, attempt
                     )
 
-            if matched:
-                pc += 1
-            else:
+            if not matched:
                 pc = step_to_index[target_step]
-            continue
 
         # уточнение если инструкция - это скачивание
-        if action is Mnemonic.DOWNLOAD_TARGET:
+        elif action is Mnemonic.DOWNLOAD_TARGET:
             # найти указанный элемент
             tag = attrs["tag"] or "a"
             targets = [
