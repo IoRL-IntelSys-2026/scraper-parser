@@ -425,11 +425,9 @@ def process_page(  # ruff: ignore[complex-structure]
                         "Поймано исключение: %s, попытка #%s", e, attempt
                     )
 
-            if matched:
-                pc += 1
-            else:
+            if not matched:
                 pc = step_to_index[target_step]
-            continue
+                continue
 
         # уточнение если инструкция - это скачивание
         elif action is Mnemonic.DOWNLOAD_TARGET:
