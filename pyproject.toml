@@ -134,7 +134,7 @@ convention = "numpy"
 [project.optional-dependencies]
 devel = [
     "pytest==9.2.0",
-    "mypy==2.4.1",
-    "ruff==0.17.6",
+    "mypy==2.5.0",
+    "ruff==0.17.8",
     "build==1.6.1",
 ]
